@@ -76,28 +76,12 @@ document.addEventListener("DOMContentLoaded", () => {
     // Split the text into lines
     const lines = fullText.split("\n");
 
-    // Map from in-game "Item Class:" tooltip text to the trade site's filter option text.
-    // The trade site uses the plural form for almost all classes; only the exceptions below
-    // differ from the in-game name. Unknown classes fall through unchanged so future item
-    // types are handled gracefully without requiring an extension update.
-    const ITEM_CLASS_OVERRIDES = {
-      // Weapons
-      "Quarterstaves":       "Quarterstaff",
-      // One-handed melee
-      "One Hand Swords":     "One Hand Swords",
-      "One Hand Axes":       "One Hand Axes",
-      "One Hand Maces":      "One Hand Maces",
-      // Two-handed melee
-      "Two Hand Swords":     "Two Hand Swords",
-      "Two Hand Axes":       "Two Hand Axes",
-      "Two Hand Maces":      "Two Hand Maces",
-    };
-
+    // The item class is sent as the game writes it ("Bows", "One Hand Swords");
+    // inject.js matches it to the trade site's category name.
     // Extract the item class (always the first line)
     let itemClass = null;
     if (lines[0].startsWith("Item Class:")) {
-      const rawClass = lines[0].replace("Item Class:", "").trim();
-      itemClass = ITEM_CLASS_OVERRIDES[rawClass] ?? rawClass;
+      itemClass = lines[0].replace("Item Class:", "").trim();
     }
 
     // Filter lines: skip separators, metadata lines with ':', and implicit mod blocks.

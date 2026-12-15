@@ -12,7 +12,7 @@
 
 ## How It Works
 1. Open the trade site: [pathofexile.com/trade2](https://www.pathofexile.com/trade2) or [pathofexile2.com/trade](https://pathofexile2.com/trade).
-2. **Copy** an item in game with **Ctrl+C** (or Ctrl+Alt+C for the advanced text).
+2. **Copy** an item in game with **Ctrl+C**.
 3. **Paste** it into the extension’s input field and press **Set Filters** (or Ctrl+Enter).
 4. The item category and stat filters are set on the trade page. The popup lists any mod the trade site didn't recognise.
 

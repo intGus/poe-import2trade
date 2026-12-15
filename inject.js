@@ -1,4 +1,4 @@
-const MAX_RETRIES = 100;
+const MAX_RETRIES = 220; // 100 x 0.1 s, then 120 x 1 s
 let retryCount = 0;
 const DEBUG = false;
 
@@ -10,14 +10,37 @@ function findTradeApp() {
     if (legacy?.$data?.static_ && legacy.$store) {
         return { static_: legacy.$data.static_, store: legacy.$store };
     }
-    const el = document.getElementById('trade')?.__vue_app__
-        ? document.getElementById('trade')
-        : [...document.querySelectorAll('[data-v-app], #trade, #app')].find((e) => e.__vue_app__);
-    const provides = el?.__vue_app__?._context?.provides;
-    if (provides?.static_?.knownStats && provides.store?.commit) {
-        return { static_: provides.static_, store: provides.store };
+    const unref = (v) => (v && typeof v === 'object' && '__v_isRef' in v ? v.value : v);
+    // Check the usual mount points first, then any element that has a Vue app.
+    const candidates = [
+        document.getElementById('trade'),
+        document.getElementById('app'),
+        ...document.querySelectorAll('[data-v-app]'),
+    ].filter(Boolean);
+    let found = candidates.find((e) => e.__vue_app__);
+    const apps = found ? [found] : [...document.querySelectorAll('body *')].filter((e) => e.__vue_app__);
+    for (const el of apps) {
+        const provides = el.__vue_app__?._context?.provides || {};
+        const static_ = unref(provides.static_);
+        const store = unref(provides.store);
+        if (static_?.knownStats && store?.commit) {
+            return { static_, store };
+        }
     }
     return null;
+}
+
+// What the page looks like when the trade app can't be found, for the console and popup.
+function describePage() {
+    const apps = [...document.querySelectorAll('body, body *')].filter((e) => e.__vue_app__);
+    return {
+        url: location.href,
+        windowAppIsVue2: !!window.app?.$data,
+        vueApps: apps.map((e) => ({
+            el: e.tagName + (e.id ? '#' + e.id : ''),
+            provides: Reflect.ownKeys(e.__vue_app__._context?.provides || {}).map(String),
+        })),
+    };
 }
 
 // Warn once if the site renamed a store mutation this extension relies on.
@@ -41,11 +64,21 @@ function collectStatIds(text, group = 'explicit') {
     return ids;
 }
 
+// Until the trade app is found, still answer the popup so it can explain what's wrong.
+let appReady = false;
+window.addEventListener("message", (event) => {
+    if (event.source !== window || appReady) return;
+    if (event.data?.type === "POE_IMPORT_DONE_REQUEST") {
+        window.postMessage({ type: "POE_IMPORT_DONE", id: event.data.id, ready: false, page: describePage() }, "*");
+    }
+});
+
 // Function to wait for the `app` variable
 function waitForApp() {
     try {
         const trade = findTradeApp();
         if (trade) {
+            appReady = true;
             const staticData = trade.static_;
             const store = trade.store;
             checkMutations(store);
@@ -111,7 +144,7 @@ function waitForApp() {
 
                 // The popup sends this last; answering it confirms the page handled everything.
                 if (event.data.type === "POE_IMPORT_DONE_REQUEST") {
-                    window.postMessage({ type: "POE_IMPORT_DONE", id: event.data.id }, "*");
+                    window.postMessage({ type: "POE_IMPORT_DONE", id: event.data.id, ready: true }, "*");
                     return;
                 }
 
@@ -260,9 +293,9 @@ function waitForApp() {
             if (DEBUG) console.log('Event listener for "SET_STAT_FILTER_FROM_TEXT" added.');
         } else if (retryCount < MAX_RETRIES) {
             retryCount++;
-            setTimeout(waitForApp, 100);
+            setTimeout(waitForApp, retryCount < 100 ? 100 : 1000);
         } else {
-            console.error('[PoE2 Import] Could not find the trade site app (static data and store) after maximum retries.');
+            console.error('[PoE2 Import] Could not find the trade site app (static data and store).', describePage());
         }
     } catch (error) {
         console.error('Error accessing `app` variable:', error);

@@ -142,7 +142,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Mod lines, each tagged with the trade stat group it belongs to.
     // Simple format marks implicits/runes with a "(implicit)"/"(rune)" suffix; the advanced
-    // format (Ctrl+Alt+C) puts implicits under "{ Implicit Modifier ... }" headers instead.
+    // text (what Ctrl+C gives since 1.0) puts implicits under "{ Implicit Modifier ... }" headers.
     const filteredLines = [];
     let inImplicitBlock = false;
     let inHeader = !!itemClass;
@@ -166,7 +166,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (nameOnly) filteredLines.length = 0;
 
     if (filteredLines.length === 0 && !uniqueItem) {
-      showStatus("No mods found in the text. Copy the item in game with Ctrl+C (or Ctrl+Alt+C).", "error");
+      showStatus("No mods found in the text. Copy the item in game with Ctrl+C.", "error");
       return;
     }
 
@@ -347,15 +347,16 @@ document.addEventListener("DOMContentLoaded", () => {
           func: (payload) => new Promise((resolve) => {
             const id = Math.random().toString(36).slice(2);
             const results = [];
-            const finish = (ready) => {
+            // answered: the page script replied at all; ready: it found the trade app.
+            const finish = (answered, ready = false, page = null) => {
               window.removeEventListener("message", onMessage);
               clearTimeout(timer);
-              resolve({ ready, results });
+              resolve({ answered, ready, page, results });
             };
             const onMessage = (event) => {
               if (event.source !== window || !event.data || event.data.id !== id) return;
               if (event.data.type === "POE_IMPORT_RESULT") results.push(event.data);
-              if (event.data.type === "POE_IMPORT_DONE") finish(true);
+              if (event.data.type === "POE_IMPORT_DONE") finish(true, event.data.ready !== false, event.data.page);
             };
             window.addEventListener("message", onMessage);
             const timer = setTimeout(() => finish(false), 3000);
@@ -377,9 +378,14 @@ document.addEventListener("DOMContentLoaded", () => {
             showStatus("Couldn't reach the trade page. Reload it and try again.", "error");
             return;
           }
-          const { ready, results } = injection[0].result || {};
+          const { answered, ready, page, results } = injection[0].result || {};
+          if (!answered) {
+            showStatus("The extension isn't running on this tab yet. Reload the trade page and try again.", "error");
+            return;
+          }
           if (!ready) {
-            showStatus("The trade page isn't ready yet. Reload it, wait for it to load, then try again.", "error");
+            console.warn("[PoE2 Import] Trade app not found:", page);
+            showStatus("Couldn't find the trade search on this page. If it has finished loading, the site may have changed (details in the page console).", "error");
             return;
           }
           const stats = results.filter((r) => r.kind === "stat");

@@ -123,6 +123,12 @@ input[type="range"].rtl {
   opacity: 1;
 }
 
+/* Icons near the left edge: open the tooltip to the right so it isn't cut off */
+.tooltip-leftfix::after {
+  left: -40px;
+  transform: none;
+}
+
 .tooltip-rightfix::after {
   left: auto;
   right: 10%;

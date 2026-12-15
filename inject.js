@@ -30,9 +30,10 @@ function checkMutations(store) {
     }
 }
 
-// Stat IDs for a mod text, including its (Local)/(Global)/(Jewel) variants.
-function collectStatIds(text) {
-    const map = window.statsMap || {};
+// Stat IDs for a mod text in a stat group (explicit by default), including its
+// (Local)/(Global)/(Jewel) variants.
+function collectStatIds(text, group = 'explicit') {
+    const map = (group === 'explicit' ? window.statsMap : window.statsMaps?.[group]) || {};
     const ids = [...(map[text] || [])];
     for (const variant of ['Local', 'Global', 'Jewel']) {
         ids.push(...(map[`${text} (${variant})`] || []));
@@ -72,6 +73,16 @@ function waitForApp() {
             if (DEBUG) console.log("Stats map built:", statsMap);
             window.statsMap = statsMap;
 
+            // Text -> IDs for the other stat groups too (implicit, rune, ...), used when the
+            // popup includes implicit or rune mods.
+            window.statsMaps = {};
+            knownStatsArray.forEach((groupStats) => {
+                window.statsMaps[groupStats.id] = groupStats.entries.reduce((map, stat) => {
+                    (map[stat.text] = map[stat.text] || []).push(stat.id);
+                    return map;
+                }, {});
+            });
+
             // Get the item category
 
             const propertyFilters = staticData.propertyFilters || [];
@@ -104,6 +115,19 @@ function waitForApp() {
                     return;
                 }
 
+                // Handle unique items: search by name and base type, like picking it in the search bar
+                if (event.data.type === "SET_ITEM_NAME") {
+                    const { name, baseType: type } = event.data;
+                    try {
+                        store.commit("setItem", { name, type });
+                        reply({ kind: "name", label: `${name} ${type}`, ok: true });
+                    } catch (e) {
+                        console.warn("[PoE2 Import] Could not set the item name:", e);
+                        reply({ kind: "name", label: `${name} ${type}`, ok: false });
+                    }
+                    return;
+                }
+
                 // Handle clear search form
                 if (event.data.type === "CLEAR_SEARCH_FORM") {
                     store.commit("clearSearchForm");
@@ -112,6 +136,7 @@ function waitForApp() {
                 // Handle stat filters
                 if (event.data.type === "SET_STAT_FILTER_FROM_TEXT") {
                     const { humanText, label } = event.data;
+                    const group = event.data.group || "explicit";
                     let { min, max } = event.data;
 
                     // Remove (desecrated) and (fractured) modifiers. This
@@ -119,13 +144,13 @@ function waitForApp() {
                     // explicit mod variant exists for these types of mods.
                     const cleanText = humanText.replace(/\s*\((desecrated|fractured)\)$/, '');
 
-                    let statIds = collectStatIds(cleanText);
+                    let statIds = collectStatIds(cleanText, group);
 
                     // The trade site lists most "reduced"/"less" mods as "increased"/"more" with a
                     // negative value (e.g. 15% reduced Attribute Requirements = -15% increased).
                     if (statIds.length === 0 && /\b(reduced|less)\b/.test(cleanText)) {
                         const flipped = cleanText.replace(/\breduced\b/, "increased").replace(/\bless\b/, "more");
-                        statIds = collectStatIds(flipped);
+                        statIds = collectStatIds(flipped, group);
                         if (statIds.length) {
                             [min, max] = [max != null ? -max : null, min != null ? -min : null];
                         }

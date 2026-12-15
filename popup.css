@@ -138,3 +138,6 @@ input[type="range"].rtl {
 .status details[open] summary { display: block; margin-top: 4px; }
 .status ul { margin: 4px 0 0; padding-left: 18px; color: #555; font-weight: normal; }
 .status li { margin: 2px 0; word-break: break-word; }
+
+/* Two checkboxes side by side */
+.checkbox-row { display: flex; gap: 16px; }

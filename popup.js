@@ -7,6 +7,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const clearCheckbox = document.getElementById("clearCheckbox");
   const genericAttributesCheckbox = document.getElementById("genericAttributes");
   const genericElementalResistsCheckbox = document.getElementById("genericElementalResists");
+  const includeImplicitsCheckbox = document.getElementById("includeImplicits");
+  const includeRunesCheckbox = document.getElementById("includeRunes");
+  const uniqueByNameCheckbox = document.getElementById("uniqueByName");
 
   // ui test
   const syncSliderWithInput = (rangeEl, numberEl) => {
@@ -63,7 +66,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // Load saved values from storage
-  chrome.storage.local.get(["minBuffer", "maxBuffer", "genericAttributes", "genericElementalResists", "clearCheckbox"], (result) => {
+  chrome.storage.local.get(["minBuffer", "maxBuffer", "genericAttributes", "genericElementalResists", "clearCheckbox", "includeImplicits", "includeRunes", "uniqueByName"], (result) => {
     minBufferInput.value = result.minBuffer || 0;
     document.getElementById('minBufferRange').value = result.minBuffer || 0
     maxBufferInput.value = result.maxBuffer || 0;
@@ -71,6 +74,9 @@ document.addEventListener("DOMContentLoaded", () => {
     genericAttributesCheckbox.checked = result.genericAttributes || false;
     genericElementalResistsCheckbox.checked = result.genericElementalResists || false;
     clearCheckbox.checked = result.clearCheckbox || false;
+    includeImplicitsCheckbox.checked = result.includeImplicits || false;
+    includeRunesCheckbox.checked = result.includeRunes || false;
+    uniqueByNameCheckbox.checked = result.uniqueByName ?? true;
   });
 
   // Save form field changes to local storage
@@ -80,7 +86,10 @@ document.addEventListener("DOMContentLoaded", () => {
       maxBuffer: maxBufferInput.value,
       genericAttributes: genericAttributesCheckbox.checked,
       genericElementalResists: genericElementalResistsCheckbox.checked,
-      clearCheckbox: clearCheckbox.checked
+      clearCheckbox: clearCheckbox.checked,
+      includeImplicits: includeImplicitsCheckbox.checked,
+      includeRunes: includeRunesCheckbox.checked,
+      uniqueByName: uniqueByNameCheckbox.checked
     });
   };
 
@@ -91,6 +100,9 @@ document.addEventListener("DOMContentLoaded", () => {
   genericAttributesCheckbox.addEventListener("change", saveToLocalStorage);
   genericElementalResistsCheckbox.addEventListener("change", saveToLocalStorage);
   clearCheckbox.addEventListener("change", saveToLocalStorage);
+  includeImplicitsCheckbox.addEventListener("change", saveToLocalStorage);
+  includeRunesCheckbox.addEventListener("change", saveToLocalStorage);
+  uniqueByNameCheckbox.addEventListener("change", saveToLocalStorage);
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -112,27 +124,48 @@ document.addEventListener("DOMContentLoaded", () => {
       itemClass = lines[0].replace("Item Class:", "").trim();
     }
 
-    // Filter lines: skip separators, metadata lines with ':', and implicit mod blocks.
-    // Implicit headers use '—' not ':', so they pass the colon check — track them with state.
-    // The first block (Rarity, item name, base type) never holds mods, so skip it when the
-    // paste starts with "Item Class:". Rune, implicit and enchant lines aren't explicit mods.
+    // Header block (until the first separator): "Rarity: X", then the item name and base type.
+    // For a unique, "Andvarius" + "Gold Ring" lets us search by name.
+    const header = [];
+    if (itemClass) {
+      for (const line of lines.slice(1)) {
+        if (/^[\s-]*$/.test(line)) break;
+        header.push(line.trim());
+      }
+    }
+    const rarity = (header.find((l) => l.startsWith("Rarity:")) || "").replace("Rarity:", "").trim();
+    const names = header.filter((l) => !l.includes(":"));
+    const uniqueItem = rarity === "Unique" && names.length >= 2 ? { name: names[0], type: names[1] } : null;
+
     // Status lines at the end of the item text; they aren't mods.
     const ITEM_FLAGS = /^(Fractured Item|Corrupted|Twice Corrupted|Mirrored|Unidentified|Unmodifiable|Split|Sanctified|Duplicated)$/i;
-    let filteredLines = [];
-    let skipImplicit = false;
+
+    // Mod lines, each tagged with the trade stat group it belongs to.
+    // Simple format marks implicits/runes with a "(implicit)"/"(rune)" suffix; the advanced
+    // format (Ctrl+Alt+C) puts implicits under "{ Implicit Modifier ... }" headers instead.
+    const filteredLines = [];
+    let inImplicitBlock = false;
     let inHeader = !!itemClass;
     lines.slice(1).forEach(line => {
-      if (/^[\s-]*$/.test(line)) { skipImplicit = false; inHeader = false; return; }  // separator resets state
+      if (/^[\s-]*$/.test(line)) { inImplicitBlock = false; inHeader = false; return; }  // separator
       if (inHeader) return;
-      if (/\((rune|implicit|enchant)\)\s*$/i.test(line)) return;
-      if (ITEM_FLAGS.test(line.trim())) return;                       // "Fractured Item", "Corrupted", ...
-      if (line.includes(":")) return;                                 // metadata line
-      if (/^\{\s*Implicit Modifier/i.test(line)) { skipImplicit = true; return; } // implicit header
-      if (skipImplicit) return;                                       // implicit value line
-      filteredLines.push(line);
+      if (ITEM_FLAGS.test(line.trim())) return;                         // "Fractured Item", "Corrupted", ...
+      if (/^\{\s*Implicit Modifier/i.test(line)) { inImplicitBlock = true; return; }  // implicit header
+      if (/^\{/.test(line)) { inImplicitBlock = false; return; }         // other mod headers
+      if (line.includes(":")) return;                                   // metadata line
+
+      const suffix = line.match(/\((rune|implicit|enchant)\)\s*$/i)?.[1]?.toLowerCase();
+      const group = suffix || (inImplicitBlock ? "implicit" : "explicit");
+      if (group === "enchant") return;
+      if (group === "implicit" && !includeImplicitsCheckbox.checked) return;
+      if (group === "rune" && !includeRunesCheckbox.checked) return;
+      filteredLines.push({ line: line.replace(/\s*\((rune|implicit)\)\s*$/i, ""), group });
     });
 
-    if (filteredLines.length === 0) {
+    const nameOnly = uniqueItem && uniqueByNameCheckbox.checked;
+    if (nameOnly) filteredLines.length = 0;
+
+    if (filteredLines.length === 0 && !uniqueItem) {
       showStatus("No mods found in the text. Copy the item in game with Ctrl+C (or Ctrl+Alt+C).", "error");
       return;
     }
@@ -146,10 +179,10 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
 
-    let parsedStats = filteredLines.map((line) => {
+    let parsedStats = filteredLines.map(({ line, group }) => {
       const cleanedLine = cleanLine(line).trim();
-      const label = cleanedLine;
-      return { label, ...parseLine(cleanedLine) };
+      const label = group === "explicit" ? cleanedLine : `${cleanedLine} (${group})`;
+      return { label, group, ...parseLine(cleanedLine) };
     });
 
     function parseLine(cleanedLine) {
@@ -188,7 +221,7 @@ document.addEventListener("DOMContentLoaded", () => {
       // everything else.
       const [ attr, other ] = parsedStats.reduce(([attr, other], parsed) => {
         const text = parsed.humanText;
-        if (text.includes("Dexterity") || text.includes("Strength") || text.includes("Intelligence")) {
+        if (parsed.group === "explicit" && (text.includes("Dexterity") || text.includes("Strength") || text.includes("Intelligence"))) {
           attr.push(parsed);
         } else {
           other.push(parsed);
@@ -222,7 +255,7 @@ document.addEventListener("DOMContentLoaded", () => {
       // everything else.
       const [resist, other] = parsedStats.reduce(([resist, other], parsed) => {
         const text = parsed.humanText;
-        if (text.includes("Lightning Resistance") || text.includes("Cold Resistance") || text.includes("Fire Resistance")) {
+        if (parsed.group === "explicit" && (text.includes("Lightning Resistance") || text.includes("Cold Resistance") || text.includes("Fire Resistance"))) {
           resist.push(parsed);
         } else {
           other.push(parsed);
@@ -302,6 +335,7 @@ document.addEventListener("DOMContentLoaded", () => {
           ...Object.entries(elementalResists).map(([humanText, { min, max }]) => ({ humanText, min, max, label: "Elemental resistances (sum)" })),
         ],
         itemClass,
+        uniqueItem,
         clear: clearCheckbox.checked,
       };
 
@@ -328,8 +362,9 @@ document.addEventListener("DOMContentLoaded", () => {
             const post = (message) => window.postMessage({ ...message, id }, "*");
 
             if (payload.clear) post({ type: "CLEAR_SEARCH_FORM" });
-            payload.parsedStats.forEach(({ humanText, label, min, max }) =>
-              post({ type: "SET_STAT_FILTER_FROM_TEXT", humanText, label, min, max }));
+            if (payload.uniqueItem) post({ type: "SET_ITEM_NAME", name: payload.uniqueItem.name, baseType: payload.uniqueItem.type });
+            payload.parsedStats.forEach(({ humanText, label, group, min, max }) =>
+              post({ type: "SET_STAT_FILTER_FROM_TEXT", humanText, label, group, min, max }));
             payload.groups.forEach(({ humanText, label, min, max }) =>
               post({ type: "SET_EXPANDED_STAT_FILTER", humanText, label, min, max }));
             if (payload.itemClass) post({ type: "SET_ITEM_CLASS_FILTER", itemClass: payload.itemClass });
@@ -352,7 +387,11 @@ document.addEventListener("DOMContentLoaded", () => {
           // Lines without a number that don't match are usually flavour text, so don't list them.
           const missing = stats.filter((r) => !r.ok && /\d/.test(r.label)).map((r) => r.label);
           const cls = results.find((r) => r.kind === "class");
-          let text = `Set ${matched} stat filter${matched === 1 ? "" : "s"}`;
+          const named = results.find((r) => r.kind === "name");
+          let text = named?.ok && matched === 0
+            ? `Searching for ${named.label}`
+            : `Set ${matched} stat filter${matched === 1 ? "" : "s"}`;
+          if (named && !(named.ok && matched === 0)) text += named.ok ? ` · ${named.label}` : ` · couldn't set the name`;
           if (cls) text += cls.ok ? ` · ${cls.label}` : ` · category "${cls.label}" not found`;
           showStatus(missing.length ? text : text + ".", missing.length || (cls && !cls.ok) ? "warn" : "ok", missing);
         }

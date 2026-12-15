@@ -27,6 +27,23 @@
       <span class="tooltip-rightfix"
         data-tooltip="Replaces specific elemental resistances with a sum filter for Fire, Cold, and Lightning Res.">❔</span>
     </div>
+    <div class="checkbox-row">
+      <div class="checkbox">
+        <input type="checkbox" id="includeImplicits" name="includeImplicits" />
+        <label for="includeImplicits">Implicits</label>
+        <span data-tooltip="Also add filters for the item's implicit mods (e.g. on rings, amulets and charms).">❔</span>
+      </div>
+      <div class="checkbox">
+        <input type="checkbox" id="includeRunes" name="includeRunes" />
+        <label for="includeRunes">Runes</label>
+        <span class="tooltip-rightfix" data-tooltip="Also add filters for socketed rune and soul core mods. Usually left off, since runes can be swapped.">❔</span>
+      </div>
+    </div>
+    <div class="checkbox">
+      <input type="checkbox" id="uniqueByName" name="uniqueByName" checked />
+      <label for="uniqueByName">Uniques: search by name only</label>
+      <span class="tooltip-rightfix" data-tooltip="For unique items, search by name and base type without stat filters. Untick to also add the unique's stat filters.">❔</span>
+    </div>
     <fieldset>
       <legend>
         Search Range

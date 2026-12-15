@@ -133,6 +133,8 @@ input[type="range"].rtl {
 .status.ok { color: #2e7d32; }
 .status.warn { color: #b26a00; }
 .status.error { color: #c62828; }
-.status .missing-title { margin-top: 6px; font-weight: 600; }
+.status details { display: inline; }
+.status summary { display: inline; cursor: pointer; text-decoration: underline dotted; }
+.status details[open] summary { display: block; margin-top: 4px; }
 .status ul { margin: 4px 0 0; padding-left: 18px; color: #555; font-weight: normal; }
 .status li { margin: 2px 0; word-break: break-word; }

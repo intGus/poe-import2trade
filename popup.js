@@ -38,16 +38,19 @@ document.addEventListener("DOMContentLoaded", () => {
     status.textContent = text;
     status.className = `status ${kind}`;
     if (missing.length) {
-      const note = document.createElement("div");
-      note.className = "missing-title";
-      note.textContent = `Not found on the trade site (${missing.length}):`;
+      // Collapsed by default so the popup doesn't grow; click to see the mods.
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = `${missing.length} not found`;
+      summary.title = "Mods the trade site didn't recognise. Click to see them.";
       const list = document.createElement("ul");
       missing.forEach((m) => {
         const li = document.createElement("li");
         li.textContent = m;
         list.appendChild(li);
       });
-      status.append(note, list);
+      details.append(summary, list);
+      status.append(" · ", details);
     }
   };
 
@@ -113,6 +116,8 @@ document.addEventListener("DOMContentLoaded", () => {
     // Implicit headers use '—' not ':', so they pass the colon check — track them with state.
     // The first block (Rarity, item name, base type) never holds mods, so skip it when the
     // paste starts with "Item Class:". Rune, implicit and enchant lines aren't explicit mods.
+    // Status lines at the end of the item text; they aren't mods.
+    const ITEM_FLAGS = /^(Fractured Item|Corrupted|Twice Corrupted|Mirrored|Unidentified|Unmodifiable|Split|Sanctified|Duplicated)$/i;
     let filteredLines = [];
     let skipImplicit = false;
     let inHeader = !!itemClass;
@@ -120,6 +125,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (/^[\s-]*$/.test(line)) { skipImplicit = false; inHeader = false; return; }  // separator resets state
       if (inHeader) return;
       if (/\((rune|implicit|enchant)\)\s*$/i.test(line)) return;
+      if (ITEM_FLAGS.test(line.trim())) return;                       // "Fractured Item", "Corrupted", ...
       if (line.includes(":")) return;                                 // metadata line
       if (/^\{\s*Implicit Modifier/i.test(line)) { skipImplicit = true; return; } // implicit header
       if (skipImplicit) return;                                       // implicit value line
@@ -343,11 +349,12 @@ document.addEventListener("DOMContentLoaded", () => {
           }
           const stats = results.filter((r) => r.kind === "stat");
           const matched = stats.filter((r) => r.ok).length;
-          const missing = stats.filter((r) => !r.ok).map((r) => r.label);
+          // Lines without a number that don't match are usually flavour text, so don't list them.
+          const missing = stats.filter((r) => !r.ok && /\d/.test(r.label)).map((r) => r.label);
           const cls = results.find((r) => r.kind === "class");
           let text = `Set ${matched} stat filter${matched === 1 ? "" : "s"}`;
           if (cls) text += cls.ok ? ` · ${cls.label}` : ` · category "${cls.label}" not found`;
-          showStatus(text + ".", missing.length || (cls && !cls.ok) ? "warn" : "ok", missing);
+          showStatus(missing.length ? text : text + ".", missing.length || (cls && !cls.ok) ? "warn" : "ok", missing);
         }
       );
     });

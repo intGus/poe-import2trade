@@ -20,14 +20,40 @@ function findTradeApp() {
     let found = candidates.find((e) => e.__vue_app__);
     const apps = found ? [found] : [...document.querySelectorAll('body *')].filter((e) => e.__vue_app__);
     for (const el of apps) {
-        const provides = el.__vue_app__?._context?.provides || {};
+        const app = el.__vue_app__;
+        const provides = app?._context?.provides || {};
+        const store = unref(provides.store) || app?.config?.globalProperties?.$store;
+        if (!store?.commit) continue;
         const static_ = unref(provides.static_);
-        const store = unref(provides.store);
-        if (static_?.knownStats && store?.commit) {
-            return { static_, store };
-        }
+        if (static_?.knownStats) return { static_, store };
+        // pathofexile2.com/trade has the store but doesn't expose the stat and category
+        // lists, so they're downloaded from the site's API instead (see loadStaticFromApi).
+        return { static_: staticFromApi, store };
     }
     return null;
+}
+
+// Stat and category lists from the trade API, for pages that don't expose them.
+// pathofexile2.com serves them at /api/trade/data/, pathofexile.com at /api/trade2/data/.
+let staticFromApi = null;
+let staticLoading = false;
+let staticError = null;
+async function loadStaticFromApi() {
+    for (const base of ['/api/trade/data/', '/api/trade2/data/']) {
+        try {
+            const get = async (what) => {
+                const res = await fetch(location.origin + base + what, { credentials: 'include' });
+                const json = await res.json();
+                if (!Array.isArray(json?.result)) throw new Error('no result');
+                return json.result;
+            };
+            const [knownStats, propertyFilters] = await Promise.all([get('stats'), get('filters')]);
+            return { knownStats, propertyFilters };
+        } catch (e) {
+            if (DEBUG) console.log(`[PoE2 Import] ${base} didn't work:`, e);
+        }
+    }
+    throw new Error('Could not load stats/filters from the trade API');
 }
 
 // What the page looks like when the trade app can't be found, for the console and popup.
@@ -35,6 +61,8 @@ function describePage() {
     const apps = [...document.querySelectorAll('body, body *')].filter((e) => e.__vue_app__);
     return {
         url: location.href,
+        storeFound: !!findTradeApp(),
+        apiData: staticFromApi ? 'loaded' : staticLoading ? 'loading' : staticError || 'not tried',
         windowAppIsVue2: !!window.app?.$data,
         vueApps: apps.map((e) => ({
             el: e.tagName + (e.id ? '#' + e.id : ''),
@@ -77,6 +105,16 @@ window.addEventListener("message", (event) => {
 function waitForApp() {
     try {
         const trade = findTradeApp();
+        if (trade && !trade.static_) {
+            // Store found, lists not exposed: download them once, then set up.
+            if (!staticLoading && !staticError) {
+                staticLoading = true;
+                loadStaticFromApi()
+                    .then((data) => { staticFromApi = data; staticLoading = false; waitForApp(); })
+                    .catch((e) => { staticLoading = false; staticError = e.message; console.error('[PoE2 Import]', e.message); });
+            }
+            return;
+        }
         if (trade) {
             appReady = true;
             const staticData = trade.static_;

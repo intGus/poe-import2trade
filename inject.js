@@ -30,6 +30,16 @@ function checkMutations(store) {
     }
 }
 
+// Stat IDs for a mod text, including its (Local)/(Global)/(Jewel) variants.
+function collectStatIds(text) {
+    const map = window.statsMap || {};
+    const ids = [...(map[text] || [])];
+    for (const variant of ['Local', 'Global', 'Jewel']) {
+        ids.push(...(map[`${text} (${variant})`] || []));
+    }
+    return ids;
+}
+
 // Function to wait for the `app` variable
 function waitForApp() {
     try {
@@ -85,6 +95,15 @@ function waitForApp() {
             window.addEventListener("message", (event) => {
                 if (event.source !== window) return; // Only accept messages from the same page
 
+                // Tell the popup whether each request matched something on the trade site.
+                const reply = (extra) => window.postMessage({ type: "POE_IMPORT_RESULT", id: event.data.id, ...extra }, "*");
+
+                // The popup sends this last; answering it confirms the page handled everything.
+                if (event.data.type === "POE_IMPORT_DONE_REQUEST") {
+                    window.postMessage({ type: "POE_IMPORT_DONE", id: event.data.id }, "*");
+                    return;
+                }
+
                 // Handle clear search form
                 if (event.data.type === "CLEAR_SEARCH_FORM") {
                     store.commit("clearSearchForm");
@@ -92,34 +111,32 @@ function waitForApp() {
 
                 // Handle stat filters
                 if (event.data.type === "SET_STAT_FILTER_FROM_TEXT") {
-                    const { humanText, min, max } = event.data;
+                    const { humanText, label } = event.data;
+                    let { min, max } = event.data;
 
                     // Remove (desecrated) and (fractured) modifiers. This
                     // treats them like explicit modifiers. This assumes that an
                     // explicit mod variant exists for these types of mods.
                     const cleanText = humanText.replace(/\s*\((desecrated|fractured)\)$/, '');
 
-                    // Collect stat IDs for the base text and variants
-                    const statIds = [];
+                    let statIds = collectStatIds(cleanText);
 
-                    // Add base stat if it exists
-                    if (statsMap[cleanText]) {
-                        statIds.push(...statsMap[cleanText]);
-                    }
-
-                    // Add variants if they exist
-                    const variants = ['Local', 'Global', 'Jewel'];
-                    for (const variant of variants) {
-                        const variantText = `${cleanText} (${variant})`;
-                        if (statsMap[variantText]) {
-                            statIds.push(...statsMap[variantText]);
+                    // The trade site lists most "reduced"/"less" mods as "increased"/"more" with a
+                    // negative value (e.g. 15% reduced Attribute Requirements = -15% increased).
+                    if (statIds.length === 0 && /\b(reduced|less)\b/.test(cleanText)) {
+                        const flipped = cleanText.replace(/\breduced\b/, "increased").replace(/\bless\b/, "more");
+                        statIds = collectStatIds(flipped);
+                        if (statIds.length) {
+                            [min, max] = [max != null ? -max : null, min != null ? -min : null];
                         }
                     }
 
                     if (statIds.length === 0) {
                         if (DEBUG) console.log(`No matching stat ID found for "${cleanText}" or its variants.`);
+                        reply({ kind: "stat", label, ok: false });
                         return;
                     }
+                    reply({ kind: "stat", label, ok: true });
 
                     if (statIds.length > 1) {
                         if (DEBUG) console.log(`Duplicate stat IDs found for "${humanText}":`, statIds);
@@ -156,7 +173,7 @@ function waitForApp() {
 
                 // Handle attribute and elemental resist filter
                 if (event.data.type === "SET_EXPANDED_STAT_FILTER") {
-                    const { humanText, min, max } = event.data;
+                    const { humanText, label, min, max } = event.data;
 
                     const statIds = [];
                     ["Dexterity", "Intelligence", "Strength"].forEach(attr => {
@@ -172,8 +189,9 @@ function waitForApp() {
                         }
                     });
 
+                    reply({ kind: "stat", label, ok: statIds.length > 0 });
                     if (statIds.length === 0) {
-                        return
+                        return;
                     }
 
                     const currentStats = store.state.persistent.stats;
@@ -198,8 +216,11 @@ function waitForApp() {
                     const id = resolveItemClass(itemClass);
                     if (!id) {
                         if (DEBUG) console.log(`No item class found for "${itemClass}".`);
+                        reply({ kind: "class", label: itemClass, ok: false });
                         return;
                     }
+                    const categoryName = Object.keys(window.itemClassMap).find((k) => window.itemClassMap[k] === id);
+                    reply({ kind: "class", label: categoryName || itemClass, ok: true });
 
                     store.commit("setPropertyFilter", {
                         group: "type_filters",

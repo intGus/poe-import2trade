@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PoE2 Trade - Import Filter/Price Checker",
   "version": "1.4",
-  "description": "Import filter stats using the text output from the game's the CTRL + C option to the PoE2 Trade website",
+  "description": "Paste an item copied in game with Ctrl+C and set matching stat filters on the PoE2 trade site.",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["https://*.pathofexile.com/*", "https://*.pathofexile2.com/*"],
   "icons": {
@@ -21,13 +21,13 @@
   "web_accessible_resources": [
     {
       "resources": ["inject.js"],
-      "matches": ["<all_urls>"]
+      "matches": ["https://*.pathofexile.com/*", "https://*.pathofexile2.com/*"]
     }
   ],
   "browser_specific_settings": {
     "gecko": {
       "id": "poe-import2tradeHE6KE7HOCC3TCS0AYA03@firefoxextension",
-      "strict_min_version": "58.0"
+      "strict_min_version": "109.0"
     }
   }
 }

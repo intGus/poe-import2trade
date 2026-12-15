@@ -33,6 +33,32 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // end ui test
 
+  // Status line, plus an optional list of mods the trade site didn't recognise.
+  const showStatus = (text, kind, missing = []) => {
+    status.textContent = text;
+    status.className = `status ${kind}`;
+    if (missing.length) {
+      const note = document.createElement("div");
+      note.className = "missing-title";
+      note.textContent = `Not found on the trade site (${missing.length}):`;
+      const list = document.createElement("ul");
+      missing.forEach((m) => {
+        const li = document.createElement("li");
+        li.textContent = m;
+        list.appendChild(li);
+      });
+      status.append(note, list);
+    }
+  };
+
+  // Ctrl+Enter (Cmd+Enter on Mac) in the text box sets the filters.
+  itemText.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+
   // Load saved values from storage
   chrome.storage.local.get(["minBuffer", "maxBuffer", "genericAttributes", "genericElementalResists", "clearCheckbox"], (result) => {
     minBufferInput.value = result.minBuffer || 0;
@@ -68,13 +94,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const fullText = itemText.value.trim();
     if (!fullText) {
-      status.textContent = "Please paste the item text.";
-      status.style.color = "red";
+      showStatus("Please paste the item text.", "error");
       return;
     }
 
     // Split the text into lines
-    const lines = fullText.split("\n");
+    const lines = fullText.split(/\r?\n/);
 
     // The item class is sent as the game writes it ("Bows", "One Hand Swords");
     // inject.js matches it to the trade site's category name.
@@ -86,10 +111,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Filter lines: skip separators, metadata lines with ':', and implicit mod blocks.
     // Implicit headers use '—' not ':', so they pass the colon check — track them with state.
+    // The first block (Rarity, item name, base type) never holds mods, so skip it when the
+    // paste starts with "Item Class:". Rune, implicit and enchant lines aren't explicit mods.
     let filteredLines = [];
     let skipImplicit = false;
+    let inHeader = !!itemClass;
     lines.slice(1).forEach(line => {
-      if (/^[\s-]*$/.test(line)) { skipImplicit = false; return; }  // separator resets state
+      if (/^[\s-]*$/.test(line)) { skipImplicit = false; inHeader = false; return; }  // separator resets state
+      if (inHeader) return;
+      if (/\((rune|implicit|enchant)\)\s*$/i.test(line)) return;
       if (line.includes(":")) return;                                 // metadata line
       if (/^\{\s*Implicit Modifier/i.test(line)) { skipImplicit = true; return; } // implicit header
       if (skipImplicit) return;                                       // implicit value line
@@ -97,8 +127,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     if (filteredLines.length === 0) {
-      status.textContent = "No valid stats found in the text.";
-      status.style.color = "red";
+      showStatus("No mods found in the text. Copy the item in game with Ctrl+C (or Ctrl+Alt+C).", "error");
       return;
     }
 
@@ -112,7 +141,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
 
     let parsedStats = filteredLines.map((line) => {
-      const cleanedLine = cleanLine(line);
+      const cleanedLine = cleanLine(line).trim();
+      const label = cleanedLine;
+      return { label, ...parseLine(cleanedLine) };
+    });
+
+    function parseLine(cleanedLine) {
 
       // Handle ranges (e.g., "Adds 10 to 16 Physical Damage to Attacks")
       if (/(\d+)\s+to\s+(\d+)/.test(cleanedLine)) {
@@ -140,7 +174,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // Carry over lines with no numeric values
       return { humanText: cleanedLine.trim(), min: null };
-    });
+    }
 
     let attributes = {};
     if (genericAttributesCheckbox.checked) {
@@ -246,88 +280,74 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     
 
-    // Inject the postMessage logic into the active tab
+    // Send everything to the trade page, then show what the page could match.
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const tabId = tabs[0].id;
+      const tab = tabs[0];
+      // tab.url is only visible on sites in host_permissions, i.e. the trade sites.
+      if (!tab || !/^https:\/\/([a-z0-9-]+\.)?pathofexile2?\.com\/trade/i.test(tab.url || "")) {
+        showStatus("Open the PoE2 trade site first (pathofexile.com/trade2 or pathofexile2.com/trade).", "error");
+        return;
+      }
+
+      const payload = {
+        parsedStats,
+        groups: [
+          ...Object.entries(attributes).map(([humanText, { min, max }]) => ({ humanText, min, max, label: "Attributes (sum)" })),
+          ...Object.entries(elementalResists).map(([humanText, { min, max }]) => ({ humanText, min, max, label: "Elemental resistances (sum)" })),
+        ],
+        itemClass,
+        clear: clearCheckbox.checked,
+      };
 
       chrome.scripting.executeScript(
         {
-          target: { tabId: tabId },
-          func: (parsedStats, attributes, elementalResists, itemClass, clear) => {
-            // Clear first if needed.
-            if (clear) {
-              window.postMessage(
-                {
-                  type: "CLEAR_SEARCH_FORM",
-                },
-                "*"
-              );
-            }
+          target: { tabId: tab.id },
+          // Runs in the page. inject.js answers each request with POE_IMPORT_RESULT and
+          // confirms the end with POE_IMPORT_DONE, so the popup can list what didn't match.
+          func: (payload) => new Promise((resolve) => {
+            const id = Math.random().toString(36).slice(2);
+            const results = [];
+            const finish = (ready) => {
+              window.removeEventListener("message", onMessage);
+              clearTimeout(timer);
+              resolve({ ready, results });
+            };
+            const onMessage = (event) => {
+              if (event.source !== window || !event.data || event.data.id !== id) return;
+              if (event.data.type === "POE_IMPORT_RESULT") results.push(event.data);
+              if (event.data.type === "POE_IMPORT_DONE") finish(true);
+            };
+            window.addEventListener("message", onMessage);
+            const timer = setTimeout(() => finish(false), 3000);
+            const post = (message) => window.postMessage({ ...message, id }, "*");
 
-            // Send parsed stats
-            parsedStats.forEach(({ humanText, min, max }) => {
-              window.postMessage(
-                {
-                  type: "SET_STAT_FILTER_FROM_TEXT",
-                  humanText,
-                  min,
-                  max
-                },
-                "*"
-              );
-            });
-
-            // Send attribute stats
-            Object.entries(attributes).forEach(([humanText, {count, min, max}]) => {
-              window.postMessage(
-                {
-                  type: "SET_EXPANDED_STAT_FILTER",
-                  humanText,
-                  count,
-                  min,
-                  max
-                },
-                "*"
-              );
-            });
-
-            // Send elemental resist stats
-            Object.entries(elementalResists).forEach(([humanText, {count, min, max}]) => {
-              window.postMessage(
-                {
-                  type: "SET_EXPANDED_STAT_FILTER",
-                  humanText,
-                  count,
-                  min,
-                  max
-                },
-                "*"
-              );
-            });
-
-
-            // Send item class (if available)
-            if (itemClass) {
-              window.postMessage(
-                {
-                  type: "SET_ITEM_CLASS_FILTER",
-                  itemClass,
-                },
-                "*"
-              );
-            }
-          },
-          args: [parsedStats, attributes, elementalResists, itemClass, clearCheckbox.checked],
+            if (payload.clear) post({ type: "CLEAR_SEARCH_FORM" });
+            payload.parsedStats.forEach(({ humanText, label, min, max }) =>
+              post({ type: "SET_STAT_FILTER_FROM_TEXT", humanText, label, min, max }));
+            payload.groups.forEach(({ humanText, label, min, max }) =>
+              post({ type: "SET_EXPANDED_STAT_FILTER", humanText, label, min, max }));
+            if (payload.itemClass) post({ type: "SET_ITEM_CLASS_FILTER", itemClass: payload.itemClass });
+            post({ type: "POE_IMPORT_DONE_REQUEST" });
+          }),
+          args: [payload],
         },
-        () => {
-          if (chrome.runtime.lastError) {
-            status.textContent = "Failed to set filters.";
-            status.style.color = "red";
-          } else {
-            const statsCount = parsedStats.length + Object.keys(attributes).length + Object.keys(elementalResists).length;
-            status.textContent = `Filters applied for ${statsCount} stats.`;
-            status.style.color = "green";
+        (injection) => {
+          if (chrome.runtime.lastError || !injection?.[0]) {
+            showStatus("Couldn't reach the trade page. Reload it and try again.", "error");
+            return;
           }
+          const { ready, results } = injection[0].result || {};
+          if (!ready) {
+            showStatus("The trade page isn't ready yet. Reload it, wait for it to load, then try again.", "error");
+            return;
+          }
+          const stats = results.filter((r) => r.kind === "stat");
+          const matched = stats.filter((r) => r.ok).length;
+          const missing = stats.filter((r) => !r.ok).map((r) => r.label);
+          const cls = results.find((r) => r.kind === "class");
+          let text = `Set ${matched} stat filter${matched === 1 ? "" : "s"}`;
+          if (cls) text += cls.ok ? ` · ${cls.label}` : ` · category "${cls.label}" not found`;
+          showStatus(text + ".", missing.length || (cls && !cls.ok) ? "warn" : "ok", missing);
         }
       );
     });
